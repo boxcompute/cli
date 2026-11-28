@@ -15,6 +15,7 @@ and new commands are all welcome.
   does not offer, open an issue describing the use case.
 - Report vulnerabilities privately, never in an issue: see
   [SECURITY.md](SECURITY.md).
+- Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Set up
 
