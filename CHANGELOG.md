@@ -3,7 +3,7 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
-## [0.14.3] - 2026-11-28
+## [0.14.3] - 2026-11-29
 
 The CLI can use saved credentials on native Windows.
 

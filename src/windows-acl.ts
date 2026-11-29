@@ -1,11 +1,8 @@
 import { spawn } from "node:child_process";
-import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 const command = Buffer.from(`
 $ErrorActionPreference = 'Stop'
-# PowerShell 7 can pass incompatible module paths through the parent process.
-$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 $trusted = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
 
 function Assert-PrivateAcl($acl) {
@@ -18,71 +15,85 @@ function Assert-PrivateAcl($acl) {
   }
 }
 
-switch ($env:BXC_ACL_ACTION) {
-  'directory' {
-    Assert-PrivateAcl (Get-Acl -LiteralPath $env:BXC_ACL_PATH)
-  }
-  'read' {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class BoxComputeFileHandle {
-  [DllImport("kernel32.dll")]
-  private static extern IntPtr GetStdHandle(int standardHandle);
-  public static SafeFileHandle Input() {
-    return new SafeFileHandle(GetStdHandle(-10), false);
-  }
-}
-'@
-    $file = [IO.FileStream]::new([BoxComputeFileHandle]::Input(), [IO.FileAccess]::Read)
-    try { Assert-PrivateAcl ($file.GetAccessControl()) }
-    finally { $file.Dispose() }
-  }
-  'write' {
-    $acl = [Security.AccessControl.FileSecurity]::new()
-    $acl.SetAccessRuleProtection($true, $false)
-    foreach ($sid in $trusted) {
-      $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-        [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'Allow')
-      $acl.AddAccessRule($rule)
+try {
+  switch ($env:BXC_ACL_ACTION) {
+    'directory' {
+      Assert-PrivateAcl ([IO.Directory]::GetAccessControl($env:BXC_ACL_PATH))
     }
-    $rights = [Security.AccessControl.FileSystemRights]'Write, ReadPermissions'
-    $file = [IO.FileStream]::new($env:BXC_ACL_PATH, 'CreateNew', $rights, 'None', 4096, 'None', $acl)
-    try {
-      Assert-PrivateAcl ($file.GetAccessControl())
-      [Console]::OpenStandardInput().CopyTo($file)
-    } finally { $file.Dispose() }
+    'read' {
+      $file = [IO.FileStream]::new($env:BXC_ACL_PATH, 'Open', 'Read', 'Read')
+      try {
+        Assert-PrivateAcl ($file.GetAccessControl())
+        $file.CopyTo([Console]::OpenStandardOutput())
+      } finally { $file.Dispose() }
+    }
+    'write' {
+      $acl = [Security.AccessControl.FileSecurity]::new()
+      $acl.SetAccessRuleProtection($true, $false)
+      foreach ($sid in $trusted) {
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+          [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl', 'Allow')
+        $acl.AddAccessRule($rule)
+      }
+      $rights = [Security.AccessControl.FileSystemRights]'Write, ReadPermissions'
+      $file = [IO.FileStream]::new($env:BXC_ACL_PATH, 'CreateNew', $rights, 'None', 4096, 'None', $acl)
+      try {
+        Assert-PrivateAcl ($file.GetAccessControl())
+        [Console]::OpenStandardInput().CopyTo($file)
+      } finally { $file.Dispose() }
+    }
+    default { exit 1 }
   }
-  default { exit 1 }
+} catch {
+  $cause = $_.Exception.GetBaseException()
+  if ($env:BXC_ACL_ACTION -eq 'read' -and
+      ($cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException])) {
+    exit 4
+  }
+  [Console]::Error.WriteLine($cause.Message)
+  exit 1
 }
 `, "utf16le").toString("base64");
 
-export class WindowsAclError extends Error {}
+export class WindowsAclError extends Error {
+  constructor(message: string, readonly reason: "unsafe" | "unavailable") {
+    super(message);
+  }
+}
 
 type Operation =
   | { kind: "directory" }
-  | { kind: "read"; handle: FileHandle }
+  | { kind: "read" }
   | { kind: "write"; contents: string };
 
-export function runWindowsAcl(file: string, operation: Operation): Promise<void> {
+export function runWindowsAcl(file: string, operation: { kind: "read" }): Promise<string>;
+export function runWindowsAcl(file: string, operation: Exclude<Operation, { kind: "read" }>): Promise<void>;
+export function runWindowsAcl(file: string, operation: Operation): Promise<string | void> {
   const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  // Pass an open file handle for reads and the contents through a private pipe for writes.
-  const input = operation.kind === "read" ? operation.handle.fd : operation.kind === "write" ? "pipe" : "ignore";
   return new Promise((resolve, reject) => {
+    // Capture file contents in private pipes. Error messages use only stderr.
     const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command], {
       env: { ...process.env, BXC_ACL_PATH: path.toNamespacedPath(file), BXC_ACL_ACTION: operation.kind },
       signal: AbortSignal.timeout(10_000),
-      stdio: [input, "ignore", "ignore"],
+      stdio: [operation.kind === "write" ? "pipe" : "ignore", operation.kind === "read" ? "pipe" : "ignore", "pipe"],
       windowsHide: true,
     });
-    let failed = false;
-    const markFailed = () => { failed = true; };
+    let output = "";
+    let stderr = "";
+    let failure: Error | undefined;
+    const markFailed = (error: Error) => { failure = error; };
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { output += chunk; });
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk.slice(0, 400 - stderr.length); });
     child.once("error", markFailed);
     child.once("close", (code) => {
-      if (code === 0 && !failed) resolve();
-      else if (code === 3) reject(new WindowsAclError(`${file} has an unsafe Windows ACL. Limit access to the current user, SYSTEM, and Administrators.`));
-      else reject(new WindowsAclError(`Could not enforce the Windows ACL for ${file}`));
+      if (code === 0 && !failure) return resolve(operation.kind === "read" ? output : undefined);
+      if (code === 3) {
+        return reject(new WindowsAclError(`${file} has an unsafe Windows ACL. Limit access to the current user, SYSTEM, and Administrators.`, "unsafe"));
+      }
+      if (code === 4) return reject(new Error(`${file} does not exist`));
+      const verb = operation.kind === "write" ? "enforce" : "check";
+      const detail = (stderr || failure?.message || "").replace(/\s+/g, " ").trim().slice(0, 400);
+      reject(new WindowsAclError(`Could not ${verb} the Windows ACL for ${file}${detail ? ` (${detail})` : ""}`, "unavailable"));
     });
     if (operation.kind === "write") {
       child.stdin!.once("error", markFailed);

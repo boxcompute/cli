@@ -57,6 +57,7 @@ describe("local connection storage", () => {
 
     await clearConnection(env);
     await expect(loadConnection(env)).rejects.toThrow("bxc auth");
+    await expect(loadSavedUrl(env)).resolves.toBeNull();
   }, 15_000);
 
   it.skipIf(!windows)("refuses to write credentials into a shared Windows directory", async () => {
@@ -76,9 +77,15 @@ describe("local connection storage", () => {
     await exec("icacls.exe", [configFile, "/grant", "*S-1-5-32-545:M"]);
 
     await expect(loadConnection(env)).rejects.toThrow("unsafe Windows ACL");
-    await expect(loadSavedUrl(env)).rejects.toThrow("unsafe Windows ACL");
+    await expect(loadSavedUrl(env)).rejects.toThrow(/unsafe Windows ACL.*bxc auth --url/);
     await expect(loadConnection({ ...env, BOXCOMPUTE_URL: "https://app.boxcompute.ai", BOXCOMPUTE_TOKEN_FILE: tokenFile }))
       .resolves.toMatchObject({ url: "https://app.boxcompute.ai" });
+  }, 15_000);
+
+  it.skipIf(!windows)("includes the helper error when a Windows credential cannot be opened", async () => {
+    const directory = await configDirectory();
+    await expect(loadConnection({ BOXCOMPUTE_URL: "https://app.boxcompute.ai", BOXCOMPUTE_TOKEN_FILE: directory }))
+      .rejects.toThrow(/Could not check the Windows ACL for .+ \(.+\)/);
   }, 15_000);
 
   it.skipIf(!windows)("saves and loads credentials under a long Windows path", async () => {

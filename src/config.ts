@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { runWindowsAcl, WindowsAclError } from "./windows-acl.js";
@@ -42,15 +42,9 @@ async function secureFile(file: string): Promise<void> {
   }
 }
 
-async function readConnectionFile(file: string): Promise<string> {
-  if (!windows) return readFile(file, "utf8");
-  const handle = await open(file, "r");
-  try {
-    await runWindowsAcl(file, { kind: "read", handle });
-    return await handle.readFile("utf8");
-  } finally {
-    await handle.close();
-  }
+function readConnectionFile(file: string): Promise<string> {
+  if (windows) return runWindowsAcl(file, { kind: "read" });
+  return readFile(file, "utf8");
 }
 
 function writePrivateFile(file: string, contents: string): Promise<void> {
@@ -87,6 +81,9 @@ export async function loadSavedUrl(env: NodeJS.ProcessEnv = process.env): Promis
     const parsed = JSON.parse(await readConnectionFile(connectionPaths(env).configFile)) as { url?: unknown };
     return typeof parsed.url === "string" ? normalizeBaseUrl(parsed.url) : null;
   } catch (error) {
+    if (error instanceof WindowsAclError && error.reason === "unsafe") {
+      throw new Error(`${error.message} To replace the saved configuration, run \`bxc auth --url <BoxCompute origin>\`.`, { cause: error });
+    }
     if (error instanceof WindowsAclError) throw error;
     return null;
   }
