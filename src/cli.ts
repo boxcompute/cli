@@ -44,7 +44,7 @@ import {
   type AgentTarget,
   type HarnessDetection,
 } from "./skill.js";
-import { openServices, type ServiceMapping } from "./services.js";
+import { openServices, requireServicePlatform, SERVICE_PLATFORMS, type ServiceHost, type ServiceMapping } from "./services.js";
 import { runProxy } from "./proxy.js";
 import { runSsh } from "./ssh.js";
 import { OrcaUsageError, runLocal, runOrca } from "./orca.js";
@@ -90,6 +90,7 @@ Commands:
     logs                          Read current or retained sandbox logs
     exec                          Execute a program inside a sandbox
     expose                        Forward selected TCP ports to local loopback
+                                  Requires ${SERVICE_PLATFORMS}
     preview                       Open or close a one-hour browser preview URL
     ssh                           Open experimental lease-limited SSH
     upload                        Upload a local file (up to 8 MiB)
@@ -159,6 +160,7 @@ Commands:
                                   Execute a program inside a sandbox
   expose SANDBOX_ID --port [LOCAL:]REMOTE
                                   Forward up to 8 TCP ports to 127.0.0.1
+                                  Requires ${SERVICE_PLATFORMS}
   preview SANDBOX_ID --port PORT  Open a one-hour HTTP/WebSocket preview URL for a VM port
   preview SANDBOX_ID --close PREVIEW_ID
                                   Close a preview before it expires
@@ -472,6 +474,7 @@ export type CliDependencies = {
   readSkill?: typeof readSkill;
   syncManagedSkills?: typeof syncManagedSkills;
   openServices?: typeof openServices;
+  serviceHost?: ServiceHost;
   proxy?: typeof runProxy;
   ssh?: typeof runSsh;
   runner?: typeof runRunner;
@@ -1270,6 +1273,7 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     write(io.stdout, sandboxHelp);
     return 0;
   }
+  if (command === "sandbox" && args[0] === "expose") requireServicePlatform(supplied.serviceHost);
   if (command === "deleted" && !args.length) args.push("list");
 
   const connection = await load(env);
