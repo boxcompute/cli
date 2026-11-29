@@ -4,6 +4,8 @@ import path from "node:path";
 
 const command = Buffer.from(`
 $ErrorActionPreference = 'Stop'
+# PowerShell 7 can pass incompatible module paths through the parent process.
+$env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
 $trusted = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
 
 function Assert-PrivateAcl($acl) {
