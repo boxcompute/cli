@@ -100,6 +100,53 @@ use, so try again in a moment. Without it, a VM stops by itself 30 minutes
 after its last resume, exec, upload, download or preview. Status, logs,
 analytics, costs and processes running inside the VM do not count as activity.
 
+### Reconnect to a sandbox command
+
+Use `bxc sandbox operation start` when you need to check a command after the
+CLI exits or the connection drops. It accepts the same execution options as
+`bxc sandbox exec`, including `--cwd`, repeatable `--env`, `--timeout`, and
+`--max-output-bytes`. Everything after `--` goes to the program.
+
+```sh
+bxc --json sandbox operation start SANDBOX_ID --idempotency-key SAVED_UNIQUE_KEY --timeout 600 -- python -m pytest
+bxc sandbox operation inspect SANDBOX_ID -- OPERATION_ID
+bxc sandbox operation wait SANDBOX_ID --timeout 30 -- OPERATION_ID
+bxc sandbox operation output SANDBOX_ID --stream stdout --offset 0 --limit 65536 -- OPERATION_ID
+bxc sandbox operation output SANDBOX_ID --stream stderr --offset 0 -- OPERATION_ID
+bxc sandbox operation cancel SANDBOX_ID -- OPERATION_ID
+```
+
+Save the sandbox ID, the returned `operationId`, and the idempotency key. If
+the start response is lost, repeat the same start request with the saved key
+within 24 hours to recover the original receipt. The execution timeout
+defaults to 120 seconds and can be up to 900 seconds.
+
+The `--` before `OPERATION_ID` keeps IDs that start with a dash intact. Put CLI
+options before `--`.
+
+- `wait` makes one request, with a timeout of 0 to 30 seconds (default 30).
+  It returns the command's exit code for a completed operation, 75 if the
+  operation is still accepted or running, 124 for an execution timeout, and 1
+  for failed or cancelled operations or a completed operation without an exit
+  code. Use the returned state to distinguish these outcomes when an exit code
+  overlaps. Call `wait` again with the same ID if the command is still running.
+  If `wait` exits 1 with no output on stdout, check stderr for the request
+  error. If the connection dropped, run `inspect` or `wait` again with that ID.
+- `output` reads one page of one stream. The defaults are stdout, offset 0,
+  and 65,536 bytes per page. The maximum page size is 262,144 bytes. Use
+  `nextOffset` as the next `--offset` for the same stream. If `truncated` is
+  true, bytes before `earliestOffset` are gone. Without `--json`, the CLI
+  writes the selected stream's raw bytes to stdout and the page metadata to
+  stderr. With `--json`, stdout contains `stream`, `dataBase64`, `offset`,
+  `nextOffset`, `earliestOffset`, and `truncated` in one JSON object.
+- `cancel` requests remote cancellation. It exits 0 when the returned state
+  is `cancelled` and 1 if another terminal state wins. Closing the CLI leaves
+  the operation running. With `--json`, start, inspect, wait, and cancel each
+  return an `{ "operation": ... }` object on stdout.
+
+Terminal state and output are retained until `expiresAt`, 24 hours after the
+operation ends. See [Execute commands](https://boxcompute.ai/docs/execute/).
+
 ### Expose VM services
 
 To reach a TCP service running inside a network-enabled VM, keep a foreground

@@ -3,6 +3,22 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
+## [0.16.0] - 2026-11-30
+
+Reconnect to sandbox commands after the CLI exits.
+
+### CLI users
+
+- Use `bxc sandbox operation start` with a saved idempotency key. Keep the
+  returned operation ID to inspect or wait for the command, page through its
+  stdout and stderr, or request cancellation.
+- Update with `bxc update` or `npm install --global @boxcompute/cli@latest`.
+
+### Security
+
+- Operation commands use the saved BoxCompute connection and the API's
+  existing sandbox execution scope.
+
 ## [0.14.2] - 2026-11-28
 
 The CLI is open source under the MIT license.
