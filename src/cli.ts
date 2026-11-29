@@ -24,7 +24,7 @@ import {
   type Usage,
   type Workspace,
 } from "@boxcompute/sdk";
-import { buildCreateSandboxRequest, createClient, type SandboxSize } from "./sdk.js";
+import { buildCreateSandboxRequest, createClient, SANDBOX_SIZES } from "./sdk.js";
 import { serviceAccessApi } from "./service-access.js";
 import {
   clearConnection,
@@ -172,8 +172,9 @@ Commands:
 
 Start options:
 
-  --size small|large              VM only: VM profile size (default: small).
+  --size ${SANDBOX_SIZES.join("|")}       VM profile size (default: small).
                                   small = 0.5 CPU / 1024 MiB; large = 1.5 CPU / 3072 MiB
+                                  xl and xxl require Starter or organization access
   --vm                            Explicitly request a VM sandbox; requires
                                   --idempotency-key, reused with the same options on retry
   --idempotency-key KEY           Required for --vm; reusable for any create
@@ -1394,13 +1395,13 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     const cpu = option(args, "cpu");
     const vmSandbox = flag(args, "vm");
     const gvisor = flag(args, "gvisor");
-    const size: SandboxSize = oneOf(option(args, "size"), "--size", ["small", "large"] as const) ?? "small";
+    const size = oneOf(option(args, "size"), "--size", SANDBOX_SIZES) ?? "small";
     const idempotencyKey = option(args, "idempotency-key");
     const name = option(args, "name");
     const noWait = flag(args, "no-wait");
     if (args.length) throw new UsageError(`Unknown sandbox start option: ${args[0]}`);
     if (gvisor || cpu !== undefined) {
-      throw new UsageError("gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size small|large");
+      throw new UsageError(`gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size ${SANDBOX_SIZES.join("|")}`);
     }
     if (vmSandbox && !idempotencyKey) throw new UsageError("sandbox start --vm requires --idempotency-key; save and reuse it with the same options on retry");
     let sandbox = await client.sandboxes.create(buildCreateSandboxRequest(id, {
