@@ -5,6 +5,7 @@ import { hostname, platform, release } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { downloadFile, uploadFile } from "./files.js";
+import { importGit } from "./git-import.js";
 import {
   BoxCompute,
   BoxComputeError,
@@ -94,6 +95,7 @@ Commands:
     ssh                           Open experimental lease-limited SSH
     upload                        Upload a local file (up to 8 MiB)
     download                      Download a complete file to a new local path
+    import-git                    Import a pinned local Git commit into a new directory
     analytics                     Read lifecycle, operation, and resource analytics
     costs                         List every charged run of one sandbox
     delete                        [alias: rm] Destroy the runtime; the workspace remains
@@ -169,6 +171,8 @@ Commands:
   upload SANDBOX_ID LOCAL REMOTE  Upload raw bytes under /workspace (up to 8 MiB)
   download SANDBOX_ID REMOTE LOCAL
                                   Download all chunks; refuse an existing local file
+  import-git SANDBOX_ID LOCAL REVISION REMOTE
+                                  Check out a local Git commit at a new path under /workspace
 
 Start options:
 
@@ -1438,6 +1442,18 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
       ? await uploadFile(client, id, source, destination)
       : await downloadFile(client, id, source, destination);
     emit(io, json, { sandboxId: id, source, destination, bytes }, `${action === "upload" ? "Uploaded" : "Downloaded"} ${bytes} bytes: ${source} -> ${destination}\n`);
+    return 0;
+  }
+  if (action === "import-git") {
+    if (args.length !== 3 || args.some((arg) => !arg)) {
+      throw new UsageError("sandbox import-git requires SANDBOX_ID LOCAL REVISION REMOTE");
+    }
+    const [source, revision, destination] = args;
+    const imported = await importGit(client, {
+      sandboxId: id, source, revision, destination,
+      warn: (message) => write(io.stderr, `Warning: ${message}\n`),
+    });
+    emit(io, json, imported, `Imported commit ${imported.commit} to ${destination} in sandbox ${id}.\n`);
     return 0;
   }
   if (action === "status") {

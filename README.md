@@ -100,6 +100,27 @@ use, so try again in a moment. Without it, a VM stops by itself 30 minutes
 after its last resume, exec, upload, download or preview. Status, logs,
 analytics, costs and processes running inside the VM do not count as activity.
 
+### Import a local Git revision
+
+```sh
+bxc sandbox import-git SANDBOX_ID . HEAD /workspace/project
+```
+
+Pass a local checkout directory and a Git revision such as `HEAD`, a tag, or
+a commit ID. The commit and its history must be available locally. The command
+works with unpublished commits and repositories without a remote. It prints
+the full commit ID and creates a detached checkout in the sandbox. Use a new
+destination below `/workspace` whose parent directory already exists.
+
+Git is required on both machines. The import transfers the selected commit and
+its reachable history. Working-tree changes, Git configuration, credential
+helpers, and remotes stay local. Submodules stay uninitialized, and Git LFS
+files stay as pointers.
+
+The command uploads the Git pack in chunks and verifies it before moving the
+checkout into place. If publication returns an uncertain result, inspect the
+destination and the staging path printed by the command before retrying.
+
 ### Expose VM services
 
 To reach a TCP service running inside a network-enabled VM, keep a foreground

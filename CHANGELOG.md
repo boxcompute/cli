@@ -3,6 +3,22 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
+## [0.17.0] - 2026-11-30
+
+Run committed local code in an existing sandbox, including commits you have
+never pushed.
+
+### CLI users
+
+- Run `bxc sandbox import-git SANDBOX_ID . HEAD /workspace/project` from a
+  local checkout. The command verifies the commit and creates a detached
+  checkout at a new path. Large Git packs transfer in 8 MiB chunks.
+
+### Security
+
+- The import sends Git objects reachable from the selected commit. Working-tree
+  changes, Git configuration, credential helpers, and remotes stay local.
+
 ## [0.14.2] - 2026-11-28
 
 The CLI is open source under the MIT license.
