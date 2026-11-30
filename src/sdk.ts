@@ -6,8 +6,8 @@ import type { Connection } from "./config.js";
 
 export const FILE_CHUNK_BYTES = 8_388_608;
 
-/** VM compute size tier: `small` (0.5 vCPU / 1024 MiB) or `large` (1.5 vCPU / 3072 MiB). */
-export type SandboxSize = "small" | "large";
+export const SANDBOX_SIZES = ["small", "large", "xl", "xxl"] as const;
+export type SandboxSize = (typeof SANDBOX_SIZES)[number];
 
 export function validateFilePath(path: string): void {
   if (path.length > 4096 || path.includes("\0") ||
@@ -44,7 +44,8 @@ export function buildCreateSandboxRequest(
 
   const body: CreateSandboxRequest = { workspaceId };
   if (input.vmSandbox) body.vmSandbox = true;
-  if (input.size !== undefined) body.size = input.size;
+  // SDK 0.4.0 types predate XL and XXL. Its create method sends the size unchanged.
+  if (input.size !== undefined) body.size = input.size as CreateSandboxRequest["size"];
   if (name !== undefined) body.name = name;
 
   return { ...body, ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}) };

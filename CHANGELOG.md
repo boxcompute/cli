@@ -3,6 +3,20 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
+## [0.15.0] - 2026-11-30
+
+Create XL and XXL VM sandboxes from the CLI.
+
+### CLI users
+
+- Run `bxc sandbox start WORKSPACE_ID --size xl` or `--size xxl` to select
+  a larger VM. `small` remains the default.
+- Update with `bxc update` or `npm install --global @boxcompute/cli@latest`.
+
+### Security
+
+- The BoxCompute API enforces Starter or organization eligibility for XL and XXL.
+
 ## [0.14.4] - 2026-11-30
 
 `bxc sandbox expose` reports unsupported platforms before loading credentials.

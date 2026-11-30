@@ -282,7 +282,63 @@ describe("bxc CLI", () => {
       fetch: (async () => { throw new Error("should not fetch"); }) as unknown as typeof globalThis.fetch,
     };
     await expect(runCli(["sandbox", "start", "workspace-one", "--size", "medium"], rejected))
-      .rejects.toThrow("--size must be one of: small, large");
+      .rejects.toThrow("--size must be one of: small, large, xl, xxl");
+  });
+
+  it.each(["xl", "xxl"])("sends size %s and the same key on create retry", async (size) => {
+    const io = streams();
+    const requests: unknown[] = [];
+    const dependencies = {
+      io,
+      env: {},
+      loadConnection: async () => ({ url: "https://app.boxcompute.ai", token: "bc_live_test", tokenFile: "/credential" }),
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        requests.push({
+          url: String(input),
+          method: init?.method,
+          key: new Headers(init?.headers).get("idempotency-key"),
+          body: JSON.parse(String(init?.body)),
+        });
+        const pending = requests.length === 1;
+        return Response.json({ sandbox: {
+          id: "sbx_one", vmSandbox: true, size, state: pending ? "pending" : "running",
+        } }, { status: pending ? 202 : 201 });
+      }) as typeof globalThis.fetch,
+    };
+    const args = [
+      "--json", "sandbox", "start", "workspace-one", "--vm", "--no-wait",
+      "--size", size, "--idempotency-key", "saved-key", "--name", "Build",
+    ];
+
+    expect(await runCli(args, dependencies)).toBe(0);
+    expect(JSON.parse(output(io.stdout))).toEqual({ sandbox: { id: "sbx_one", vmSandbox: true, size, state: "pending" } });
+    expect(await runCli(args, dependencies)).toBe(0);
+    expect(JSON.parse(output(io.stdout))).toEqual({ sandbox: { id: "sbx_one", vmSandbox: true, size, state: "running" } });
+
+    const create = {
+      url: "https://app.boxcompute.ai/api/v2/sandboxes",
+      method: "POST",
+      key: "saved-key",
+      body: { workspaceId: "workspace-one", vmSandbox: true, size, name: "Build" },
+    };
+    expect(requests).toEqual([create, create]);
+  });
+
+  it("reports XL eligibility denial after one create request", async () => {
+    const io = streams();
+    const bodies: unknown[] = [];
+    const message = "XL VMs require Starter or organization access";
+    await expect(runCli(["--json", "sandbox", "start", "workspace-one", "--size", "xl"], {
+      io,
+      env: {},
+      loadConnection: async () => ({ url: "https://app.boxcompute.ai", token: "bc_live_test", tokenFile: "/credential" }),
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ code: "FEATURE_ACCESS_DENIED", error: message }, { status: 403 });
+      }) as typeof globalThis.fetch,
+    })).rejects.toMatchObject({ status: 403, code: "FEATURE_ACCESS_DENIED", message });
+    expect(bodies).toEqual([{ workspaceId: "workspace-one", size: "xl" }]);
+    expect(output(io.stdout)).toBe("");
   });
 
   it("reads retained sandbox logs with filters without starting compute", async () => {
@@ -471,7 +527,7 @@ describe("bxc CLI", () => {
     const sandboxHelp = output(sandboxIo.stdout);
     expect(sandboxHelp).not.toContain("--cpu");
     expect(sandboxHelp).not.toContain("--gvisor");
-    expect(sandboxHelp).toContain("--size small|large");
+    expect(sandboxHelp).toContain("--size small|large|xl|xxl");
     expect(sandboxHelp).toContain("stop SANDBOX_ID");
 
     const versionIo = streams();
