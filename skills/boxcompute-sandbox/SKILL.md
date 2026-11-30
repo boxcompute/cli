@@ -69,7 +69,8 @@ and delete with `bxc sandbox delete SANDBOX_ID --yes`, including on test failure
 or expiry. Ordinary Sandbox persistence guidance below does not apply to VMs.
 
 To let the user reach a TCP service in a running VM, start the server as a
-durable remote process, then have the user run this foreground command locally:
+durable remote process. The user can run this foreground command on Linux or
+macOS (x64 or arm64):
 
 ```sh
 bxc sandbox expose SANDBOX_ID --port 3000

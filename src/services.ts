@@ -13,6 +13,15 @@ import { fileURLToPath } from "node:url";
 import type { ServiceAccessApi, ServiceAccessRequest, ServiceAccessResponse, ServiceCleanup } from "./service-access.js";
 
 export type ServiceMapping = { local: number; remote: number };
+export type ServiceHost = Pick<NodeJS.Process, "platform" | "arch">;
+
+export const SERVICE_PLATFORMS = "Linux or macOS (x64 or arm64)";
+
+export function requireServicePlatform({ platform, arch }: ServiceHost = process): void {
+  if (["linux", "darwin"].includes(platform) && ["x64", "arm64"].includes(arch)) return;
+  const target = platform === "win32" ? `native Windows (${arch})` : `${platform}/${arch}`;
+  throw new Error(`bxc sandbox expose is unsupported on ${target}. Run it on ${SERVICE_PLATFORMS}.`);
+}
 
 const unavailable = () => new Error(
   "Service access unavailable; no mutation retry was attempted. Any unconfirmed access expires at its original deadline.",
@@ -97,8 +106,8 @@ export async function openServices(
   mappings: readonly ServiceMapping[],
   signal?: AbortSignal,
 ) {
-  if (signal?.aborted || !["linux", "darwin"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)
-    || mappings.length < 1 || mappings.length > 8
+  requireServicePlatform();
+  if (signal?.aborted || mappings.length < 1 || mappings.length > 8
     || mappings.some((mapping) => Object.keys(mapping).sort().join() !== "local,remote"
       || !Number.isInteger(mapping.local) || mapping.local < 1 || mapping.local > 65_535
       || !Number.isInteger(mapping.remote) || mapping.remote < 1 || mapping.remote > 65_535)

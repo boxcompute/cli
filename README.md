@@ -103,7 +103,7 @@ analytics, costs and processes running inside the VM do not count as activity.
 ### Expose VM services
 
 To reach a TCP service running inside a network-enabled VM, keep a foreground
-tunnel open locally:
+tunnel open on Linux or macOS (x64 or arm64):
 
 ```sh
 # 127.0.0.1:3000 -> VM port 3000

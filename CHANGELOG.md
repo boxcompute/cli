@@ -3,6 +3,20 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
+## [0.14.4] - 2026-11-30
+
+`bxc sandbox expose` reports unsupported platforms before loading credentials.
+
+### CLI users
+
+- The help and error message list the supported platforms. Run `bxc sandbox
+  expose` on Linux or macOS with an x64 or arm64 runtime.
+- Update with `bxc update` or `npm install --global @boxcompute/cli@latest`.
+
+### Security
+
+- Unsupported clients exit before loading credentials or requesting a service grant.
+
 ## [0.14.3] - 2026-11-29
 
 The CLI can use saved credentials on native Windows.

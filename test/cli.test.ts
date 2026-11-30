@@ -14,6 +14,33 @@ function output(stream: PassThrough): string {
 }
 
 describe("bxc CLI", () => {
+  it("documents the expose platforms in CLI and sandbox help", async () => {
+    for (const args of [["--help"], ["sandbox", "expose", "--help"]]) {
+      const io = streams();
+      expect(await runCli(args, { io, env: {} })).toBe(0);
+      const exposeHelp = /^ +expose\b[^\n]*(?:\n {10,}[^\n]+)*/m.exec(output(io.stdout))?.[0];
+      expect(exposeHelp).toContain("Linux or macOS (x64 or arm64)");
+    }
+  });
+
+  it.each([
+    ["win32", "x64", "native Windows (x64)"],
+    ["win32", "arm64", "native Windows (arm64)"],
+    ["linux", "ia32", "linux/ia32"],
+    ["freebsd", "x64", "freebsd/x64"],
+  ] as const)("rejects expose on %s/%s before loading credentials or making requests",
+    async (platform, arch, target) => {
+      await expect(runCli(["sandbox", "expose", "sbx_one", "--port", "3000"], {
+        io: streams(),
+        env: {},
+        serviceHost: { platform, arch },
+        loadConnection: async () => { throw new Error("should not load credentials"); },
+        fetch: Object.assign(async () => { throw new Error("should not make a request"); }, { preconnect: fetch.preconnect }),
+        openServices: async () => { throw new Error("should not start forwarding"); },
+      })).rejects.toThrow(`bxc sandbox expose is unsupported on ${target}. Run it on Linux or macOS (x64 or arm64).`);
+    },
+  );
+
   it("parses selected service ports without permitting duplicate listeners or targets", () => {
     const values = ["--port", "3000", "--port", "8080:80"];
     expect(serviceMappings(values)).toEqual([{ local: 3000, remote: 3000 }, { local: 8080, remote: 80 }]);
@@ -23,12 +50,18 @@ describe("bxc CLI", () => {
     expect(() => serviceMappings(["--port", "0"])).toThrow("1 to 65535");
   });
 
-  it("keeps expose in the foreground and reports loopback mappings", async () => {
+  it.each([
+    ["linux", "x64"],
+    ["linux", "arm64"],
+    ["darwin", "x64"],
+    ["darwin", "arm64"],
+  ] as const)("keeps expose in the foreground and reports loopback mappings on %s/%s", async (platform, arch) => {
     const io = streams();
     const observed: unknown[] = [];
     expect(await runCli(["sandbox", "expose", "sbx_one", "--port", "3000", "--port", "8080:80"], {
       io,
       env: {},
+      serviceHost: { platform, arch },
       loadConnection: async () => ({ url: "https://app.boxcompute.ai", token: "bc_live_test", tokenFile: "/credential" }),
       syncManagedSkills: async () => [],
       openServices: async (_client, id, mappings, signal) => {
