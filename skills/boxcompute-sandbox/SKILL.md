@@ -65,6 +65,12 @@ bxc sandbox download SANDBOX_ID /workspace/result.txt result.txt
 Uploads send raw bytes and are limited to 8 MiB. Downloads follow cursors to
 EOF, discard partial output on errors, and require a new local destination.
 Remote paths stay under `/workspace`; create parent directories with exec.
+
+To import a committed local revision, use
+`bxc sandbox import-git SANDBOX_ID . HEAD /workspace/project`.
+The destination must be new and its parent must exist. The command verifies
+the exact commit, including an unpublished commit, and returns its full ID.
+
 Stop writers before downloading state. For disposable VM tests, export early
 and delete with `bxc sandbox delete SANDBOX_ID --yes`, including on test failure
 or expiry. Ordinary Sandbox persistence guidance below does not apply to VMs.
