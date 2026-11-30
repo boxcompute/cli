@@ -26,7 +26,7 @@ import {
   type Usage,
   type Workspace,
 } from "@boxcompute/sdk";
-import { buildCreateSandboxRequest, createClient, type SandboxSize } from "./sdk.js";
+import { buildCreateSandboxRequest, createClient, SANDBOX_SIZES } from "./sdk.js";
 import { serviceAccessApi } from "./service-access.js";
 import {
   clearConnection,
@@ -46,7 +46,7 @@ import {
   type AgentTarget,
   type HarnessDetection,
 } from "./skill.js";
-import { openServices, type ServiceMapping } from "./services.js";
+import { openServices, requireServicePlatform, SERVICE_PLATFORMS, type ServiceHost, type ServiceMapping } from "./services.js";
 import { runProxy } from "./proxy.js";
 import { runSsh } from "./ssh.js";
 import { OrcaUsageError, runLocal, runOrca } from "./orca.js";
@@ -93,6 +93,7 @@ Commands:
     exec                          Execute a program inside a sandbox
     operation                     Start, inspect, wait for, read, or cancel a command
     expose                        Forward selected TCP ports to local loopback
+                                  Requires ${SERVICE_PLATFORMS}
     preview                       Open or close a one-hour browser preview URL
     ssh                           Open experimental lease-limited SSH
     upload                        Upload a local file (up to 8 MiB)
@@ -172,6 +173,7 @@ Commands:
                                   Request remote cancellation
   expose SANDBOX_ID --port [LOCAL:]REMOTE
                                   Forward up to 8 TCP ports to 127.0.0.1
+                                  Requires ${SERVICE_PLATFORMS}
   preview SANDBOX_ID --port PORT  Open a one-hour HTTP/WebSocket preview URL for a VM port
   preview SANDBOX_ID --close PREVIEW_ID
                                   Close a preview before it expires
@@ -185,8 +187,9 @@ Commands:
 
 Start options:
 
-  --size small|large              VM only: VM profile size (default: small).
+  --size ${SANDBOX_SIZES.join("|")}       VM profile size (default: small).
                                   small = 0.5 CPU / 1024 MiB; large = 1.5 CPU / 3072 MiB
+                                  xl and xxl require Starter or organization access
   --vm                            Explicitly request a VM sandbox; requires
                                   --idempotency-key, reused with the same options on retry
   --idempotency-key KEY           Required for --vm; reusable for any create
@@ -492,6 +495,7 @@ export type CliDependencies = {
   readSkill?: typeof readSkill;
   syncManagedSkills?: typeof syncManagedSkills;
   openServices?: typeof openServices;
+  serviceHost?: ServiceHost;
   proxy?: typeof runProxy;
   ssh?: typeof runSsh;
   runner?: typeof runRunner;
@@ -1398,6 +1402,7 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     write(io.stdout, sandboxHelp);
     return 0;
   }
+  if (command === "sandbox" && args[0] === "expose") requireServicePlatform(supplied.serviceHost);
   if (command === "deleted" && !args.length) args.push("list");
 
   const connection = await load(env);
@@ -1523,13 +1528,13 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     const cpu = option(args, "cpu");
     const vmSandbox = flag(args, "vm");
     const gvisor = flag(args, "gvisor");
-    const size: SandboxSize = oneOf(option(args, "size"), "--size", ["small", "large"] as const) ?? "small";
+    const size = oneOf(option(args, "size"), "--size", SANDBOX_SIZES) ?? "small";
     const idempotencyKey = option(args, "idempotency-key");
     const name = option(args, "name");
     const noWait = flag(args, "no-wait");
     if (args.length) throw new UsageError(`Unknown sandbox start option: ${args[0]}`);
     if (gvisor || cpu !== undefined) {
-      throw new UsageError("gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size small|large");
+      throw new UsageError(`gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size ${SANDBOX_SIZES.join("|")}`);
     }
     if (vmSandbox && !idempotencyKey) throw new UsageError("sandbox start --vm requires --idempotency-key; save and reuse it with the same options on retry");
     let sandbox = await client.sandboxes.create(buildCreateSandboxRequest(id, {

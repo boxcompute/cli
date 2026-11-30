@@ -27,8 +27,8 @@ The returned sandbox `id` is the stable instance ID used by later commands.
 VM is the default runtime: `bxc --json sandbox start WORKSPACE_ID` creates a VM
 and waits up to 180 seconds for `state: running`, reporting the sandbox either
 way. For an explicit VM create with your own retry key, add `--vm
---idempotency-key KEY`; reuse the same key, workspace, and optional `--name` on
-retry, and save the returned ID even when pending. `--no-wait` returns the
+--idempotency-key KEY`; reuse the same key, workspace, size, and optional `--name`
+on retry, and save the returned ID even when pending. `--no-wait` returns the
 creation receipt immediately. Every sandbox is a VM: there is no container option.
 Never change keys to recover a stuck create.
 
@@ -47,14 +47,15 @@ use) wait a moment and run it again. Without it, a VM stops by itself 30
 minutes after its last resume, exec, upload, download or preview; status,
 logs, analytics, costs and processes running inside the VM do not count.
 
-VMs are sized at create with `--size small|large` (default `small`): small is
-0.5 CPU / 1024 MiB RAM and large is 1.5 CPU / 3072 MiB RAM, both with a 30 GiB
-workspace. Use `--size large` only when the
-task needs more than the default profile; it bills more. VMs have outbound
-Internet access by default, no SSH, and no automatic lifetime expiry. A running
-VM bills until it is stopped: stop it when finished if you will reuse it, or
-delete it when its files are no longer needed. Execution does not replace an
-expired VM. Probe executables; dependencies are not guaranteed.
+Choose a size at creation with `--size small|large|xl|xxl` (default `small`).
+XL and XXL require Starter or organization access. Report the server's
+`FEATURE_ACCESS_DENIED` error if the requested size is unavailable to the
+account. All sizes use a 30 GiB workspace. Larger sizes bill at higher rates.
+VMs have outbound Internet access by default, no SSH, and no automatic
+lifetime expiry. A running VM bills until it is stopped: stop it when finished
+if you will reuse it, or delete it when its files are no longer needed.
+Execution does not replace an expired VM. Probe executables; dependencies are
+not guaranteed.
 
 ```sh
 bxc sandbox upload SANDBOX_ID fixture.txt /workspace/fixture.txt
@@ -69,7 +70,8 @@ and delete with `bxc sandbox delete SANDBOX_ID --yes`, including on test failure
 or expiry. Ordinary Sandbox persistence guidance below does not apply to VMs.
 
 To let the user reach a TCP service in a running VM, start the server as a
-durable remote process, then have the user run this foreground command locally:
+durable remote process. The user can run this foreground command on Linux or
+macOS (x64 or arm64):
 
 ```sh
 bxc sandbox expose SANDBOX_ID --port 3000

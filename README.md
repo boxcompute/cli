@@ -79,10 +79,12 @@ bxc sandbox delete SANDBOX_ID --yes
 ```
 
 See [Test tools in a VM sandbox](docs/vm-sandbox-beta.md) for the CLI and API
-walkthroughs, retry recovery, and Hermes limitations. VMs default to the
-`small` profile (0.5 CPU, 1024 MiB memory) and `--size large` selects the 3x
-profile (1.5 CPU, 3072 MiB memory). Both use a 30 GiB thin-provisioned
-workspace. VMs have outbound Internet
+walkthroughs, retry recovery, and Hermes limitations. `--size` accepts
+`small` (the default), `large`, `xl`, and `xxl`. XL and XXL require Starter
+or organization access. If you retry a create with a saved idempotency key,
+reuse the same size and other create options.
+
+All sizes use a 30 GiB thin-provisioned workspace. VMs have outbound Internet
 access by default, no automatic lifetime expiry, and no SSH access. A running
 VM bills until it stops: stop it when done if you will reuse it, or delete it
 when its files are no longer needed. Uploads are limited to 8 MiB; downloads
@@ -150,7 +152,7 @@ operation ends. See [Execute commands](https://boxcompute.ai/docs/execute/).
 ### Expose VM services
 
 To reach a TCP service running inside a network-enabled VM, keep a foreground
-tunnel open locally:
+tunnel open on Linux or macOS (x64 or arm64):
 
 ```sh
 # 127.0.0.1:3000 -> VM port 3000
