@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { runWindowsAcl, WindowsAclError } from "./windows-acl.js";
+
+const windows = process.platform === "win32";
 
 export type Connection = { url: string; token: string; tokenFile: string };
 
@@ -39,6 +42,16 @@ async function secureFile(file: string): Promise<void> {
   }
 }
 
+function readConnectionFile(file: string): Promise<string> {
+  if (windows) return runWindowsAcl(file, { kind: "read" });
+  return readFile(file, "utf8");
+}
+
+function writePrivateFile(file: string, contents: string): Promise<void> {
+  if (windows) return runWindowsAcl(file, { kind: "write", contents });
+  return writeFile(file, contents, { mode: 0o600, flag: "wx" });
+}
+
 export async function loadConnection(env: NodeJS.ProcessEnv = process.env): Promise<Connection> {
   const paths = connectionPaths(env);
   let url = env.BOXCOMPUTE_URL;
@@ -46,8 +59,9 @@ export async function loadConnection(env: NodeJS.ProcessEnv = process.env): Prom
   if (!url || !tokenFile) {
     let parsed: { url?: unknown; tokenFile?: unknown };
     try {
-      parsed = JSON.parse(await readFile(paths.configFile, "utf8")) as typeof parsed;
-    } catch {
+      parsed = JSON.parse(await readConnectionFile(paths.configFile)) as typeof parsed;
+    } catch (error) {
+      if (error instanceof WindowsAclError) throw error;
       throw new Error("Not authenticated. Run `bxc auth` first.");
     }
     url ??= typeof parsed.url === "string" ? parsed.url : undefined;
@@ -55,8 +69,8 @@ export async function loadConnection(env: NodeJS.ProcessEnv = process.env): Prom
   }
   if (!url || !tokenFile) throw new Error("Not authenticated. Run `bxc auth` first.");
   const resolvedTokenFile = path.resolve(tokenFile);
-  await secureFile(resolvedTokenFile);
-  const token = (await readFile(resolvedTokenFile, "utf8")).trim();
+  if (!windows) await secureFile(resolvedTokenFile);
+  const token = (await readConnectionFile(resolvedTokenFile)).trim();
   if (!token.startsWith("bc_live_")) throw new Error("The saved BoxCompute credential is invalid. Run `bxc auth` again.");
   return { url: normalizeBaseUrl(url), token, tokenFile: resolvedTokenFile };
 }
@@ -64,9 +78,13 @@ export async function loadConnection(env: NodeJS.ProcessEnv = process.env): Prom
 export async function loadSavedUrl(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (env.BOXCOMPUTE_URL) return normalizeBaseUrl(env.BOXCOMPUTE_URL);
   try {
-    const parsed = JSON.parse(await readFile(connectionPaths(env).configFile, "utf8")) as { url?: unknown };
+    const parsed = JSON.parse(await readConnectionFile(connectionPaths(env).configFile)) as { url?: unknown };
     return typeof parsed.url === "string" ? normalizeBaseUrl(parsed.url) : null;
-  } catch {
+  } catch (error) {
+    if (error instanceof WindowsAclError && error.reason === "unsafe") {
+      throw new Error(`${error.message} To replace the saved configuration, run \`bxc auth --url <BoxCompute origin>\`.`, { cause: error });
+    }
+    if (error instanceof WindowsAclError) throw error;
     return null;
   }
 }
@@ -75,20 +93,19 @@ export async function saveConnection(url: string, token: string, env: NodeJS.Pro
   if (!token.startsWith("bc_live_")) throw new Error("BoxCompute returned an invalid credential");
   const paths = connectionPaths(env);
   await mkdir(paths.directory, { recursive: true, mode: 0o700 });
-  await chmod(paths.directory, 0o700);
+  const storage = windows ? connectionPaths({ BOXCOMPUTE_CONFIG_DIR: await realpath(paths.directory) }) : paths;
+  if (windows) await runWindowsAcl(storage.directory, { kind: "directory" });
+  else await chmod(paths.directory, 0o700);
   const suffix = randomUUID();
-  const tokenTemp = `${paths.tokenFile}.${suffix}.tmp`;
-  const configTemp = `${paths.configFile}.${suffix}.tmp`;
+  const tokenTemp = `${storage.tokenFile}.${suffix}.tmp`;
+  const configTemp = `${storage.configFile}.${suffix}.tmp`;
   try {
-    await writeFile(tokenTemp, `${token}\n`, { mode: 0o600, flag: "wx" });
-    await writeFile(configTemp, `${JSON.stringify({ url: normalizeBaseUrl(url), tokenFile: paths.tokenFile }, null, 2)}\n`, {
-      mode: 0o600,
-      flag: "wx",
-    });
-    await rename(tokenTemp, paths.tokenFile);
-    await chmod(paths.tokenFile, 0o600);
-    await rename(configTemp, paths.configFile);
-    await chmod(paths.configFile, 0o600);
+    await writePrivateFile(tokenTemp, `${token}\n`);
+    await writePrivateFile(configTemp, `${JSON.stringify({ url: normalizeBaseUrl(url), tokenFile: paths.tokenFile }, null, 2)}\n`);
+    await rename(tokenTemp, storage.tokenFile);
+    if (!windows) await chmod(paths.tokenFile, 0o600);
+    await rename(configTemp, storage.configFile);
+    if (!windows) await chmod(paths.configFile, 0o600);
   } finally {
     await rm(tokenTemp, { force: true }).catch(() => undefined);
     await rm(configTemp, { force: true }).catch(() => undefined);

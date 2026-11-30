@@ -19,6 +19,21 @@ Reconnect to sandbox commands after the CLI exits.
 - Operation commands use the saved BoxCompute connection and the API's
   existing sandbox execution scope.
 
+## [0.14.3] - 2026-11-29
+
+The CLI can use saved credentials on native Windows.
+
+### CLI users
+
+- Update with `bxc update` or `npm install --global @boxcompute/cli@latest`.
+  Windows users can keep using their saved credential if its permissions are restricted.
+
+### Security
+
+- Windows checks the access control lists of the credential file and saved
+  server configuration. Login requires a private configuration directory and
+  creates files with private access control lists.
+
 ## [0.14.2] - 2026-11-28
 
 The CLI is open source under the MIT license.
