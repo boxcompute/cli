@@ -110,6 +110,19 @@ is task evidence, not a reason to repeat blindly: read stdout/stderr, correct
 the cause, and then run the revised command. Never send local secrets into the
 sandbox unless the user explicitly places those secrets in scope.
 
+For a command you need to check after disconnecting, start a durable operation:
+
+```sh
+bxc --json sandbox operation start SANDBOX_ID --idempotency-key SAVED_UNIQUE_KEY -- python -m pytest
+```
+
+Save the sandbox ID, `operationId`, and key. If the start response is lost,
+retry the same request with that key. Use `sandbox operation inspect` or
+`sandbox operation wait` with both IDs. Each wait lasts up to 30 seconds.
+Read `operation.state` from the JSON before interpreting the wait exit status.
+Use `sandbox operation output` to page stdout or stderr at `nextOffset`, and
+`sandbox operation cancel` to request remote cancellation.
+
 ## Experimental SSH transport
 
 Use `bxc sandbox exec` for normal agent work. Only use the experimental SSH
