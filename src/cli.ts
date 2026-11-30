@@ -14,8 +14,10 @@ import {
   type BillingTransactionPage,
   type AuditEventPage,
   type DeletedSandbox,
+  type ExecuteRequest,
   type ExecutionResult,
   type Me,
+  type Operation,
   type Preview,
   type Sandbox,
   type SandboxAnalytics,
@@ -25,7 +27,7 @@ import {
   type Usage,
   type Workspace,
 } from "@boxcompute/sdk";
-import { buildCreateSandboxRequest, createClient, type SandboxSize } from "./sdk.js";
+import { buildCreateSandboxRequest, createClient, SANDBOX_SIZES } from "./sdk.js";
 import { serviceAccessApi } from "./service-access.js";
 import {
   clearConnection,
@@ -45,7 +47,7 @@ import {
   type AgentTarget,
   type HarnessDetection,
 } from "./skill.js";
-import { openServices, type ServiceMapping } from "./services.js";
+import { openServices, requireServicePlatform, SERVICE_PLATFORMS, type ServiceHost, type ServiceMapping } from "./services.js";
 import { runProxy } from "./proxy.js";
 import { runSsh } from "./ssh.js";
 import { OrcaUsageError, runLocal, runOrca } from "./orca.js";
@@ -90,7 +92,9 @@ Commands:
     status                        Inspect one sandbox
     logs                          Read current or retained sandbox logs
     exec                          Execute a program inside a sandbox
+    operation                     Start, inspect, wait for, read, or cancel a command
     expose                        Forward selected TCP ports to local loopback
+                                  Requires ${SERVICE_PLATFORMS}
     preview                       Open or close a one-hour browser preview URL
     ssh                           Open experimental lease-limited SSH
     upload                        Upload a local file (up to 8 MiB)
@@ -159,8 +163,19 @@ Commands:
   logs SANDBOX_ID [options]       Read logs without starting the runtime
   exec SANDBOX_ID [options] -- PROGRAM [ARG...]
                                   Execute a program inside a sandbox
+  operation start SANDBOX_ID --idempotency-key KEY [options] -- PROGRAM [ARG...]
+                                  Start a command and return an operation ID
+  operation inspect SANDBOX_ID OPERATION_ID
+                                  Read the current operation state
+  operation wait SANDBOX_ID OPERATION_ID [--timeout SECONDS]
+                                  Wait once for up to 30 seconds (0 checks immediately)
+  operation output SANDBOX_ID OPERATION_ID [--stream stdout|stderr] [--offset BYTES] [--limit BYTES]
+                                  Read one page of retained output (default: stdout)
+  operation cancel SANDBOX_ID OPERATION_ID
+                                  Request remote cancellation
   expose SANDBOX_ID --port [LOCAL:]REMOTE
                                   Forward up to 8 TCP ports to 127.0.0.1
+                                  Requires ${SERVICE_PLATFORMS}
   preview SANDBOX_ID --port PORT  Open a one-hour HTTP/WebSocket preview URL for a VM port
   preview SANDBOX_ID --close PREVIEW_ID
                                   Close a preview before it expires
@@ -176,8 +191,9 @@ Commands:
 
 Start options:
 
-  --size small|large              VM only: VM profile size (default: small).
+  --size ${SANDBOX_SIZES.join("|")}       VM profile size (default: small).
                                   small = 0.5 CPU / 1024 MiB; large = 1.5 CPU / 3072 MiB
+                                  xl and xxl require Starter or organization access
   --vm                            Explicitly request a VM sandbox; requires
                                   --idempotency-key, reused with the same options on retry
   --idempotency-key KEY           Required for --vm; reusable for any create
@@ -205,6 +221,20 @@ Stop:
   and is safe to repeat. Without it, a VM stops 30 minutes after its last
   resume, exec, file transfer or preview; status, logs, analytics, costs and
   work running inside the VM do not count as activity.
+
+Exec and operation start options:
+
+  --cwd PATH                      Working directory under /workspace (default: /workspace)
+  --env KEY=VALUE                 Environment variable (repeatable)
+  --timeout SECONDS               Execution timeout (default: 120, max: 900)
+  --max-output-bytes BYTES        Retained bytes per stream (default: 262144, max: 1048576)
+
+  For operation start, save the idempotency key and reuse it with the same
+  options and arguments if you lose the response. Save the returned operation ID.
+  Use --idempotency-key=KEY for a key that starts with two dashes.
+  For operation output, offset defaults to zero and limit to 65536 bytes
+  (max: 262144). Continue at nextOffset. Use --json for base64 and cursor fields.
+  For an operation ID that starts with a dash, put options before -- OPERATION_ID.
 
 Expose options:
 
@@ -237,13 +267,6 @@ SSH options:
 
   Requires BOXCOMPUTE_ENABLE_SSH=1. Available only for operator-enabled
   sandboxes on Linux and macOS (x64 or arm64). Cleanup remains unconfirmed.
-
-Exec options:
-
-  --cwd PATH                      Working directory under /workspace
-  --env KEY=VALUE                 Set an environment variable; repeatable
-  --timeout SECONDS               Command timeout
-  --max-output-bytes BYTES        Maximum captured output
 
 Log options:
 
@@ -476,6 +499,7 @@ export type CliDependencies = {
   readSkill?: typeof readSkill;
   syncManagedSkills?: typeof syncManagedSkills;
   openServices?: typeof openServices;
+  serviceHost?: ServiceHost;
   proxy?: typeof runProxy;
   ssh?: typeof runSsh;
   runner?: typeof runRunner;
@@ -634,10 +658,12 @@ function flag(tokens: string[], name: string): boolean {
   return true;
 }
 
-function globalFlag(tokens: string[], ...names: string[]): boolean {
+function globalFlag(tokens: string[], valueOption: string | undefined, ...names: string[]): boolean {
   const separator = tokens.indexOf("--");
   const boundary = separator < 0 ? tokens.length : separator;
-  const index = tokens.findIndex((token, position) => position < boundary && names.includes(token));
+  const index = tokens.findIndex((token, position) =>
+    position < boundary && names.includes(token) &&
+    (!valueOption || tokens[position - 1] !== valueOption));
   if (index < 0) return false;
   tokens.splice(index, 1);
   return true;
@@ -647,6 +673,13 @@ function positive(value: string | undefined, name: string): number | undefined {
   if (value === undefined) return undefined;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new UsageError(`${name} must be a positive integer`);
+  return parsed;
+}
+
+function nonnegative(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!value || /\D/.test(value) || !Number.isSafeInteger(parsed)) throw new UsageError(`${name} must be a nonnegative integer`);
   return parsed;
 }
 
@@ -704,6 +737,21 @@ function environment(tokens: string[]): Record<string, string> | undefined {
     if (at < 1) throw new UsageError("--env requires KEY=VALUE");
     return [value.slice(0, at), value.slice(at + 1)];
   }));
+}
+
+function executionRequest(args: string[], command: string, options: string[]): ExecuteRequest {
+  const cwd = option(options, "cwd") ?? "/workspace";
+  const timeoutSeconds = positive(option(options, "timeout"), "--timeout") ?? 120;
+  const maxOutputBytes = positive(option(options, "max-output-bytes"), "--max-output-bytes") ?? 262_144;
+  const env = environment(options);
+  if (options.length) throw new UsageError(`Unknown ${command} option: ${options[0]}`);
+  return { argv: args, cwd, timeoutSeconds, maxOutputBytes, ...(env ? { env } : {}) };
+}
+
+function splitExecutionArgs(args: string[], command: string) {
+  const separator = args.indexOf("--");
+  if (separator < 0 || separator === args.length - 1) throw new UsageError(`${command} requires a program after --`);
+  return { options: args.slice(0, separator), argv: args.slice(separator + 1) };
 }
 
 async function deviceRequest<T>(
@@ -819,6 +867,88 @@ function executionOutput(io: Io, json: boolean, sandboxId: string, result: Execu
     write(io.stderr, `sandbox=${sandboxId} exitCode=${result.exitCode} timedOut=${result.timedOut}\n`);
   }
   return result.exitCode;
+}
+
+function emitOperation(io: Io, json: boolean, operation: Operation): void {
+  const { operationId, state, exitCode, signal, stdoutOffset, stderrOffset, expiresAt } = operation;
+  emit(io, json, { operation }, `${operationId}\t${state}\texitCode=${exitCode ?? "-"} signal=${signal ?? "-"} ` +
+    `stdoutOffset=${stdoutOffset} stderrOffset=${stderrOffset} expiresAt=${expiresAt ?? "-"}\n`);
+}
+
+function waitExitCode(operation: Operation): number {
+  switch (operation.state) {
+    case "accepted":
+    case "running":
+      return 75;
+    case "completed":
+      return operation.exitCode ?? 1;
+    case "timedOut":
+      return 124;
+    case "failed":
+    case "cancelled":
+      return 1;
+    default: {
+      const state: never = operation.state;
+      throw new Error(`Unexpected operation state: ${state}`);
+    }
+  }
+}
+
+async function runSandboxOperation(operations: BoxCompute["operations"], args: string[], io: Io, json: boolean): Promise<number> {
+  const action = oneOf(args.shift(), "sandbox operation action", ["start", "inspect", "wait", "output", "cancel"]);
+  const sandboxId = args.shift();
+  if (!action || !sandboxId) throw new UsageError("sandbox operation requires an action and SANDBOX_ID");
+  const command = `sandbox operation ${action}`;
+  if (action === "start") {
+    const { options, argv } = splitExecutionArgs(args, command);
+    const inlineKey = "--idempotency-key=";
+    const keyIndex = options.findIndex((token) => token.startsWith(inlineKey));
+    const idempotencyKey = keyIndex < 0
+      ? option(options, "idempotency-key")
+      : options.splice(keyIndex, 1)[0].slice(inlineKey.length);
+    if (!idempotencyKey) throw new UsageError(`${command} requires --idempotency-key; save and reuse it with the same request on retry`);
+    if (idempotencyKey.length > 255 || /[^\x21-\x7e]/.test(idempotencyKey)) {
+      throw new UsageError("--idempotency-key must contain 1 to 255 visible ASCII characters");
+    }
+    const request = executionRequest(argv, command, options);
+    emitOperation(io, json, await operations.start(sandboxId, { ...request, idempotencyKey }));
+    return 0;
+  }
+
+  const separator = args.indexOf("--");
+  if (separator >= 0 && separator !== args.length - 2) {
+    throw new UsageError(`${command} requires one OPERATION_ID after --`);
+  }
+  const operationId = separator < 0 ? args.shift() : args.splice(separator, 2)[1];
+  if (!operationId) throw new UsageError(`${command} requires OPERATION_ID after SANDBOX_ID`);
+  if (action === "output") {
+    const stream = oneOf(option(args, "stream"), "--stream", ["stdout", "stderr"]) ?? "stdout";
+    const offset = nonnegative(option(args, "offset"), "--offset") ?? 0;
+    const limit = nonnegative(option(args, "limit"), "--limit") ?? 65_536;
+    if (limit < 1 || limit > 262_144) throw new UsageError("--limit must be from 1 to 262144 bytes");
+    if (args.length) throw new UsageError(`Unknown ${command} option: ${args[0]}`);
+    const chunk = await operations.output(sandboxId, operationId, { stream, offset, limit });
+    if (json) emit(io, true, chunk, "");
+    else {
+      io.stdout.write(Buffer.from(chunk.dataBase64, "base64"));
+      write(io.stderr, `stream=${chunk.stream} offset=${chunk.offset} nextOffset=${chunk.nextOffset} ` +
+        `earliestOffset=${chunk.earliestOffset} truncated=${chunk.truncated}\n`);
+    }
+    return 0;
+  }
+  if (action === "wait") {
+    const timeoutSeconds = nonnegative(option(args, "timeout"), "--timeout") ?? 30;
+    if (timeoutSeconds > 30) throw new UsageError("--timeout must be 30 seconds or fewer");
+    if (args.length) throw new UsageError(`Unknown ${command} option: ${args[0]}`);
+    const operation = await operations.wait(sandboxId, operationId, { timeoutSeconds });
+    const code = waitExitCode(operation);
+    emitOperation(io, json, operation);
+    return code;
+  }
+  if (args.length) throw new UsageError(`Unknown ${command} option: ${args[0]}`);
+  const operation = await operations[action](sandboxId, operationId);
+  emitOperation(io, json, operation);
+  return action === "cancel" && operation.state !== "cancelled" ? 1 : 0;
 }
 
 function logsOutput(io: Io, json: boolean, logs: SandboxLogs): number {
@@ -1044,13 +1174,15 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
   const ssh = supplied.ssh ?? runSsh;
   const streamIo = { stdin: io.stdin ?? process.stdin, stdout: io.stdout, stderr: io.stderr };
   const args = [...argv];
-  const json = globalFlag(args, "--json");
-  const versionRequested = args[0] === "version" || globalFlag(args, "--version", "-V", "-v");
+  const [scope, group, verb] = args.filter((token) => !token.startsWith("-"));
+  const keyOption = scope === "sandbox" && group === "operation" && verb === "start" ? "--idempotency-key" : undefined;
+  const json = globalFlag(args, keyOption, "--json");
+  const versionRequested = args[0] === "version" || globalFlag(args, keyOption, "--version", "-V", "-v");
   if (versionRequested) {
     emit(io, json, { version: CLI_VERSION }, `${CLI_VERSION}\n`);
     return 0;
   }
-  const helpRequested = globalFlag(args, "--help", "-h");
+  const helpRequested = globalFlag(args, keyOption, "--help", "-h");
   if (!args.length || args[0] === "help" || helpRequested) {
     const helpTarget = args[0] === "help" ? args[1] : args[0];
     write(io.stdout, helpFor(helpTarget));
@@ -1270,10 +1402,11 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     }
   }
 
-  if (command === "sandbox" && !args.length) {
+  if (command === "sandbox" && (!args.length || (args.length === 1 && args[0] === "operation"))) {
     write(io.stdout, sandboxHelp);
     return 0;
   }
+  if (command === "sandbox" && args[0] === "expose") requireServicePlatform(supplied.serviceHost);
   if (command === "deleted" && !args.length) args.push("list");
 
   const connection = await load(env);
@@ -1368,6 +1501,7 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
   if (command !== "sandbox") throw new UsageError(`Unknown command: ${command}`);
 
   let action = args.shift();
+  if (action === "operation") return runSandboxOperation(client.operations, args, io, json);
   if (action === "rm") action = "delete";
   const id = args.shift();
   if (!action || !id) throw new UsageError("sandbox requires an action and sandbox ID");
@@ -1398,13 +1532,13 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     const cpu = option(args, "cpu");
     const vmSandbox = flag(args, "vm");
     const gvisor = flag(args, "gvisor");
-    const size: SandboxSize = oneOf(option(args, "size"), "--size", ["small", "large"] as const) ?? "small";
+    const size = oneOf(option(args, "size"), "--size", SANDBOX_SIZES) ?? "small";
     const idempotencyKey = option(args, "idempotency-key");
     const name = option(args, "name");
     const noWait = flag(args, "no-wait");
     if (args.length) throw new UsageError(`Unknown sandbox start option: ${args[0]}`);
     if (gvisor || cpu !== undefined) {
-      throw new UsageError("gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size small|large");
+      throw new UsageError(`gVisor sandboxes are retired: every sandbox is a VM. Drop --gvisor and --cpu, and choose a size with --size ${SANDBOX_SIZES.join("|")}`);
     }
     if (vmSandbox && !idempotencyKey) throw new UsageError("sandbox start --vm requires --idempotency-key; save and reuse it with the same options on retry");
     let sandbox = await client.sandboxes.create(buildCreateSandboxRequest(id, {
@@ -1538,22 +1672,8 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
     return 0;
   }
   if (action === "exec") {
-    const separator = args.indexOf("--");
-    if (separator < 0 || separator === args.length - 1) throw new UsageError("sandbox exec requires a program after --");
-    const options = args.splice(0, separator);
-    args.shift();
-    const cwd = option(options, "cwd");
-    const timeoutSeconds = positive(option(options, "timeout"), "--timeout");
-    const maxOutputBytes = positive(option(options, "max-output-bytes"), "--max-output-bytes");
-    const envInput = environment(options);
-    if (options.length) throw new UsageError(`Unknown sandbox exec option: ${options[0]}`);
-    const execution = await client.sandboxes.execute(id, {
-      argv: args,
-      cwd: cwd ?? "/workspace",
-      timeoutSeconds: timeoutSeconds ?? 120,
-      maxOutputBytes: maxOutputBytes ?? 262_144,
-      ...(envInput ? { env: envInput } : {}),
-    });
+    const { argv, options } = splitExecutionArgs(args, "sandbox exec");
+    const execution = await client.sandboxes.execute(id, executionRequest(argv, "sandbox exec", options));
     return executionOutput(io, json, id, execution);
   }
   throw new UsageError(`Unknown sandbox action: ${action}`);

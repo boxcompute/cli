@@ -7,10 +7,22 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import { unsealServices } from "../src/services.js";
+import { openServices, unsealServices } from "../src/services.js";
 import type { ServiceAccessRequest } from "../src/service-access.js";
 
 const generation = "11234567-89ab-4cde-8fab-0123456789ab";
+
+it.skipIf(process.platform !== "win32")("refuses to launch Windows forwarding before requesting service access", async () => {
+  const unexpectedRequest = async () => { throw new Error("should not request service access"); };
+  const api = {
+    createServiceAccess: unexpectedRequest,
+    lookupServiceAccess: unexpectedRequest,
+    revokeServiceAccess: unexpectedRequest,
+  };
+  await expect(openServices(api, "sbx_one", [{ local: 3000, remote: 3000 }])).rejects.toThrow(
+    `bxc sandbox expose is unsupported on native Windows (${process.arch}). Run it on Linux or macOS (x64 or arm64).`,
+  );
+});
 
 function seal(request: ServiceAccessRequest, change: Record<string, unknown> = {}) {
   const sender = generateKeyPairSync("x25519");

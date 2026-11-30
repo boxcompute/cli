@@ -12,8 +12,9 @@ workloads or always-on services, and running VMs bill until they stop.
 omits the runtime selector and waits up to 180 seconds for `running` — plus
 `upload` and `download`. Use `--vm --idempotency-key KEY` for an explicit VM
 create with your own retry key and `--no-wait` for the receipt only. Every
-sandbox is a VM; CLI 0.13.0 removed the retired `--gvisor` and `--cpu` options. CLI 0.5.0 or newer adds `--size
-small|large` for the VM profile. The [CLI walkthrough](#cli-walkthrough-040-or-newer)
+sandbox is a VM; CLI 0.13.0 removed the retired `--gvisor` and `--cpu` options.
+CLI 0.5.0 added `--size small|large`. CLI 0.15.0 adds `xl` and `xxl` for
+accounts with Starter or organization access. The [CLI walkthrough](#cli-walkthrough-040-or-newer)
 uses browser login and the CLI's saved credential. The direct API walkthrough
 uses a separately loaded account API key; do not extract the CLI's credential.
 Experimental Tailcat SSH does not apply to VM sandboxes.
@@ -31,7 +32,7 @@ sizing (`size`) added September 17, 2026.
 | --- | --- |
 | Availability | Any authenticated account. No separate VM approval. |
 | Selection | Every sandbox is a VM. Omitted `vmSandbox` or `true` creates one; `vmSandbox: false` is refused with `400 INVALID_REQUEST` since gVisor container sandboxes were retired. |
-| Resources | Sizing is chosen at create with `size`. `small` (default) is 500m CPU (0.5 CPU), 1,024 MiB RAM; `large` is 1,536m CPU (1.5 CPU), 3,072 MiB RAM. Both get a 30 GiB thin-provisioned workspace. |
+| Resources | Choose `small` (default), `large`, `xl`, or `xxl` at creation. XL and XXL require Starter or organization access. All sizes get a 30 GiB thin-provisioned workspace. See the [hosted VM size table](https://boxcompute.ai/docs/vm-sandbox-beta/#choose-a-vm-size) for CPU and memory. |
 | Lifetime | No automatic expiry. The VM exists until you delete it and bills while it runs. A running VM stops, keeping its files, when you call stop or 30 minutes after its last start, execute, file call or preview request; reads, logs, operation polling and work inside the VM do not count. |
 | Image | Immutable, server-selected approved minimal Ubuntu image. No arbitrary image override, library profile, or attached volumes. |
 | User/runtime | Unprivileged user; `HOME=/workspace`. No sudo/root installation or SSH login. Check that your required executables are available; Node.js, uv and your tool's dependencies are not guaranteed. |
@@ -62,7 +63,7 @@ Run these steps in the same shell in a new local test directory.
 ### Create and check readiness
 
 Generate and save a key **once** for this intended VM. The key is not a credential.
-Keep the workspace ID and optional name unchanged when retrying:
+Reuse the workspace ID, size, and optional name when retrying:
 
 ```bash
 WORKSPACE_ID='REPLACE_WITH_OWNED_WORKSPACE_ID'
@@ -74,10 +75,10 @@ bxc --json sandbox start "$WORKSPACE_ID" > vm-create-response.json
 For an explicit VM create with your own retry key, add
 `--vm --idempotency-key "$CREATE_KEY"` (generate and save the key once) and
 `--no-wait` to get the creation receipt immediately; the receipt can be
-`pending`, and a successful exit does not prove readiness. Add
-`--size large` for the 3x profile (1.5 CPU, 3,072 MiB RAM); the default is
-`--size small` (0.5 CPU, 1,024 MiB RAM), and `size` is VM only. Either way, save
-the returned sandbox ID separately:
+`pending`, and a successful exit does not prove readiness. The default is
+`--size small` (0.5 CPU, 1,024 MiB RAM). To select a larger VM, use
+`--size large`, `--size xl`, or `--size xxl`. Save the returned sandbox ID
+separately:
 
 ```bash
 SANDBOX_ID=$(jq -er '.sandbox.id | strings | select(length > 0)' vm-create-response.json)
@@ -243,9 +244,9 @@ If your shell closes, restore `CREATE_KEY` from `vm-create-key.txt`, keep
 generates a new key. Restore any saved sandbox ID from `vm-sandbox-id.txt`.
 
 Only `workspaceId`, optional `name` (1–80 trimmed characters), `vmSandbox`,
-`size` (VM only: `small` or `large`, default `small`), and `blockNetwork` (VM
-only; omitted means outbound Internet) configure public creation. `small` is
-0.5 CPU / 1,024 MiB and `large` is 1.5 CPU / 3,072 MiB. Unknown fields are
+`size` (`small`, `large`, `xl`, or `xxl`, default `small`), and `blockNetwork`
+(omitted means outbound Internet) configure public creation. XL and XXL
+require Starter or organization access. Unknown fields are
 currently discarded, not sizing controls. Do not send `image`, `backend`, `cpu`,
 `memoryMiB`, `workspaceMiB`, `timeoutSeconds`,
 `libraries`, or `volumes`.
