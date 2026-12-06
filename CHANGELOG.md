@@ -3,6 +3,11 @@
 This file records user-visible changes to the BoxCompute CLI. GitHub Releases
 use the same notes and bind them to the exact source commit.
 
+## [0.17.1] - 2026-12-06
+
+- Set `SSL_CERT_FILE` to a PEM CA bundle to connect `bxc` to a BoxCompute
+  server using private PKI. TLS certificate and hostname verification stay enabled.
+
 ## [0.17.0] - 2026-11-30
 
 Run committed local code in an existing sandbox, including commits you have

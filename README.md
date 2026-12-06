@@ -22,6 +22,24 @@ For a self-hosted BoxCompute deployment, provide its web origin:
 bxc login --url https://boxcompute.example.com
 ```
 
+## Connect to a private BoxCompute server
+
+If your BoxCompute API uses a private certificate authority, set `SSL_CERT_FILE`
+to the absolute path of a PEM CA bundle before running `bxc`:
+
+```sh
+export BOXCOMPUTE_URL=https://boxcompute.agency.example
+export SSL_CERT_FILE=/path/to/agency-ca.pem
+bxc login
+bxc doctor
+```
+
+The CLI adds the bundle to its normal HTTPS and runner WebSocket trust. Node's
+`NODE_EXTRA_CA_CERTS` also works for those connections. Trust the IdP/server CA
+in your browser separately for browser sign-in. The Go Tailcat helpers use Go's
+system trust: on Linux they also receive `SSL_CERT_FILE`; on macOS install a
+private relay CA in the system trust store. Never disable TLS verification.
+
 ## Install the agent skill
 
 ```sh

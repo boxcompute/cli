@@ -75,6 +75,7 @@ export type RunnerDependencies = {
   stderr: Writable;
   signal: AbortSignal;
   WebSocket: typeof WebSocket;
+  openWebSocket?: (url: string) => WebSocket;
   random?: () => number;
   now?: () => number;
   timing?: Partial<RunnerTiming>;
@@ -384,7 +385,7 @@ export async function runRunner(options: RunnerOptions, deps: RunnerDependencies
   const connectOnce = () => new Promise<Outcome>((resolve) => {
     let socket: WebSocket;
     try {
-      socket = new deps.WebSocket(socketUrl);
+      socket = deps.openWebSocket ? deps.openWebSocket(socketUrl) : new deps.WebSocket(socketUrl);
     } catch {
       resolve({ type: "retry", code: 0, welcomed: false, message: `Could not connect to ${host}.` });
       return;

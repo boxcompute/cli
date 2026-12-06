@@ -54,6 +54,7 @@ import { OrcaUsageError, runLocal, runOrca } from "./orca.js";
 import { cooperativeConnectionApi } from "./cooperative-connection.js";
 import { resumeSandbox } from "./resume.js";
 import { stopSandbox } from "./stop.js";
+import { privateCaTransport } from "./tls.js";
 import {
   DEFAULT_IDLE_STOP_MS,
   DEFAULT_RUNNER_IMAGE,
@@ -1155,7 +1156,8 @@ function timeWindow(args: string[]) {
 export async function runCli(argv: string[], supplied: CliDependencies = {}): Promise<number> {
   const env = supplied.env ?? process.env;
   const io: Io = supplied.io ?? { stdin: process.stdin, stdout: process.stdout, stderr: process.stderr };
-  const fetchImpl = supplied.fetch ?? fetch;
+  const privateCa = privateCaTransport(env);
+  const fetchImpl = supplied.fetch ?? privateCa?.fetch ?? fetch;
   const now = supplied.now ?? Date.now;
   const sleep = supplied.sleep ?? delay;
   const openBrowserImpl = supplied.openBrowser ?? openBrowser;
@@ -1370,7 +1372,10 @@ export async function runCli(argv: string[], supplied: CliDependencies = {}): Pr
         idleStopMs,
         verbose,
         version: CLI_VERSION,
-      }, { env, stdout: io.stdout, stderr: io.stderr, signal: abort.signal, WebSocket: WebSocketImpl });
+      }, {
+        env, stdout: io.stdout, stderr: io.stderr, signal: abort.signal, WebSocket: WebSocketImpl,
+        openWebSocket: supplied.webSocket === undefined ? privateCa?.openWebSocket : undefined,
+      });
     } finally {
       for (const signal of signals) process.off(signal, stop);
     }

@@ -10,7 +10,7 @@ export async function runProxy(configPath: string, io: CliIo): Promise<number> {
   return new Promise<number>((resolve) => {
     const child = spawn(binary, ["proxy", configPath], {
       stdio: ["pipe", "pipe", "ignore"],
-      env: { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
+      env: { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, SSL_CERT_FILE: process.env.SSL_CERT_FILE },
     });
     let killTimer: NodeJS.Timeout | undefined;
     let stallTimer: NodeJS.Timeout | undefined;
