@@ -1,7 +1,8 @@
 import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import * as nodeTls from "node:tls";
-import { Agent, WebSocket as UndiciWebSocket } from "undici";
+import type { Agent, RequestInit as UndiciRequestInit } from "undici";
 
 function bundle(file: string, variable: string): string[] {
   try {
@@ -19,6 +20,7 @@ function bundle(file: string, variable: string): string[] {
 export function privateCaTransport(env: NodeJS.ProcessEnv) {
   const file = env.SSL_CERT_FILE;
   if (!file) return null;
+  const { Agent, fetch: undiciFetch, WebSocket: UndiciWebSocket } = createRequire(import.meta.url)("undici") as typeof import("undici");
   const bun = Boolean(process.versions.bun);
   let ca: string[] | undefined;
   let dispatcher: Agent | undefined;
@@ -30,10 +32,11 @@ export function privateCaTransport(env: NodeJS.ProcessEnv) {
   const agent = () => dispatcher ??= new Agent({ connect: { ca: certificates(), rejectUnauthorized: true } });
 
   return {
-    fetch: ((input, init) => {
-      const transport = bun ? { tls: { ca: certificates(), rejectUnauthorized: true } } : { dispatcher: agent() };
-      return globalThis.fetch(input, { ...init, ...transport });
-    }) as typeof fetch,
+    // The CLI and SDK pass URLs. Pair Undici's fetch with its own dispatcher:
+    // the version bundled in newer Node releases uses a different protocol.
+    fetch: ((url: string | URL, init?: RequestInit) => bun
+      ? globalThis.fetch(url, { ...init, tls: { ca: certificates(), rejectUnauthorized: true } })
+      : undiciFetch(url, { ...init as UndiciRequestInit, dispatcher: agent() })) as typeof fetch,
     openWebSocket: (url: string) => new UndiciWebSocket(url, { dispatcher: agent() }) as unknown as WebSocket,
   };
 }
