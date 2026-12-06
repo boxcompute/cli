@@ -1,6 +1,6 @@
 {
   "name": "@boxcompute/cli",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "description": "Connect local AI agents to BoxCompute sandboxes",
   "keywords": [
     "boxcompute",
@@ -46,7 +46,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@boxcompute/sdk": "^0.4.0"
+    "@boxcompute/sdk": "^0.4.0",
+    "undici": "^6.29.2"
   },
   "devDependencies": {
     "@types/bun": "latest",

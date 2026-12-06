@@ -117,7 +117,7 @@ export async function openServices(
   const binary = fileURLToPath(new URL(`./native/boxcompute-service-${process.platform}-${process.arch}`, import.meta.url));
   const child = spawn(binary, ["service-client"], {
     stdio: ["pipe", "pipe", "ignore"],
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR },
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, SSL_CERT_FILE: process.env.SSL_CERT_FILE },
   });
   let exited = false;
   let stopping = false;
